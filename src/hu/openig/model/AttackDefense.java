@@ -33,6 +33,7 @@ public class AttackDefense {
     public void add(AttackDefense d) {
         this.attack += d.attack;
         this.defense += d.defense;
+        this.onetimeAttack += d.onetimeAttack;
         this.ecmSum += d.ecmSum;
         this.ecmCount += d.ecmCount;
         this.antiEcmSum += d.antiEcmSum;

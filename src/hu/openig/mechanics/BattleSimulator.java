@@ -59,7 +59,7 @@ public final class BattleSimulator {
     /** The battle configuration. */
     private final BattleInfo battle;
     /** The ship filter. */
-    final Func1<InventoryItem, Boolean> ships = new Pred1<InventoryItem>() {
+    static final Func1<InventoryItem, Boolean> SHIPS = new Pred1<InventoryItem>() {
         @Override
         public Boolean invoke(InventoryItem value) {
             return value.type.category == ResearchSubCategory.SPACESHIPS_BATTLESHIPS
@@ -96,10 +96,11 @@ public final class BattleSimulator {
         world.scripting.onAutobattleStart(battle);
 
         // execute battle
+        boolean stalemate = false;
         if (battle.spaceBattleNeeded()) {
-            runSpaceBattle();
+            stalemate = !runSpaceBattle();
         }
-        if (attackerCanAttackGround()) {
+        if (!stalemate && attackerCanAttackGround()) {
             if (groundBattleNeeded(battle.targetPlanet)) {
                 runGroundBattle();
             } else {
@@ -447,8 +448,9 @@ public final class BattleSimulator {
     }
     /**
      * Run the space battle.
+     * @return false if neither side was able to harm the other and the attack is broken off without losses
      */
-    void runSpaceBattle() {
+    boolean runSpaceBattle() {
 
         // update statistics
         battle.incrementSpaceBattles();
@@ -486,11 +488,23 @@ public final class BattleSimulator {
         double defenderHitProb = world.battle.getAntiECMProbabilityAvg(world.difficulty, defenderAvgAntiEcm, attackerAvgEcm);
         double attackerHitProb = world.battle.getAntiECMProbabilityAvg(world.difficulty, attackerAvgAntiEcm, defenderAvgEcm);
 
-        attacker.defense = Math.max(1, attacker.defense - defender.onetimeAttack * defenderHitProb);
-        defender.defense = Math.max(1, defender.defense - attacker.onetimeAttack * attackerHitProb);
+        double attackerDefense = attacker.defense - defender.onetimeAttack * defenderHitProb;
+        double defenderDefense = defender.defense - attacker.onetimeAttack * attackerHitProb;
+        attacker.defense = Math.max(1, attackerDefense);
+        defender.defense = Math.max(1, defenderDefense);
 
         double attackerTime = defender.defense / attacker.attack;
         double defenderTime = attacker.defense / defender.attack;
+
+        if (attacker.attack <= 0 && defender.attack <= 0) {
+            if (attackerDefense > 0 && defenderDefense > 0) {
+                debug("Stalemate, nobody can win.%n");
+                return false;
+            }
+            // decided by the rockets and bombs alone
+            attackerTime = defenderDefense <= 0 ? 0 : Double.POSITIVE_INFINITY;
+            defenderTime = attackerDefense <= 0 ? 0 : Double.POSITIVE_INFINITY;
+        }
 
         debug("Attacker time (ms): %s%n", attackerTime);
         debug("Defender time (ms): %s%n", defenderTime);
@@ -507,13 +521,13 @@ public final class BattleSimulator {
             if (str.planet != null) {
                 if (str.planet.owner != battle.attacker.owner) {
                     demolishDefenses(str.planet);
-                    applyDamage(battle.attacker, attackerTime * defender.attack, ships);
+                    applyDamage(battle.attacker, attackerTime * defender.attack, SHIPS);
 
                     applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS);
                 } else {
                     double planetPercent = str.planetStrength.defense / attacker.defense;
 
-                    applyDamage(battle.attacker, attackerTime * defender.attack * (1 - planetPercent), ships);
+                    applyDamage(battle.attacker, attackerTime * defender.attack * (1 - planetPercent), SHIPS);
                     double planetDamage = attackerTime * defender.attack * planetPercent;
                     applyDamage(str.planet, planetDamage);
                     if (planetDamage > 0) {
@@ -521,7 +535,7 @@ public final class BattleSimulator {
                     }
                 }
             } else {
-                applyDamage(battle.attacker, attackerTime * defender.attack, ships);
+                applyDamage(battle.attacker, attackerTime * defender.attack, SHIPS);
             }
         } else
 
@@ -545,7 +559,7 @@ public final class BattleSimulator {
                     applyDamage(str.planet, planetDamage);
 
                     if (str.fleet != null) {
-                        applyDamage(str.fleet, defenderTime * attacker.attack * (1 - planetPercent), ships);
+                        applyDamage(str.fleet, defenderTime * attacker.attack * (1 - planetPercent), SHIPS);
                     }
                     if (planetDamage > 0) {
                         applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS / 2);
@@ -554,16 +568,16 @@ public final class BattleSimulator {
                     demolishDefenses(str.planet);
                     applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS / 2);
                     if (str.fleet != null) {
-                        applyDamage(str.fleet, defenderTime * attacker.attack, ships);
+                        applyDamage(str.fleet, defenderTime * attacker.attack, SHIPS);
                     }
                 }
             } else {
                 if (str.fleet != null) {
-                    applyDamage(str.fleet, defenderTime * attacker.attack, ships);
+                    applyDamage(str.fleet, defenderTime * attacker.attack, SHIPS);
                 }
             }
         } else {
-            // draw
+            // draw, both sides are destroyed
             battle.attacker.inventory.clear();
             world.removeFleet(battle.attacker);
             world.scripting.onLost(battle.attacker);
@@ -571,19 +585,25 @@ public final class BattleSimulator {
             if (str.fleet != null) {
                 world.removeFleet(str.fleet);
                 world.scripting.onLost(str.fleet);
+                str.fleet.inventory.clear();
             }
             if (str.planet != null) {
                 demolishDefenses(str.planet);
                 applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS);
             }
         }
-        battle.incrementSpaceWin();
+        if (battle.spacewarWinner != null) {
+            battle.incrementSpaceWin();
+        } else {
+            battle.incrementSpaceDraw();
+        }
 
         for (Fleet f : fleets) {
             if (f.inventory.isEmpty()) {
                 f.owner.statistics.fleetsLost.value++;
             }
         }
+        return true;
     }
     /**
      * Apply damage to the fleet.
@@ -592,7 +612,9 @@ public final class BattleSimulator {
      * @param filter the filter for items
      */
     void applyDamage(HasInventory f, double hitpoints, Func1<InventoryItem, Boolean> filter) {
-        List<InventoryItem> inv = f.inventory().list();
+        InventoryItems inventory = f.inventory();
+        // iterate over a copy as the destroyed ships are removed from the inventory
+        List<InventoryItem> inv = inventory.list();
         ArrayList<InventoryItem> is = new ArrayList<>();
         for (InventoryItem ii : inv) {
             if (f.inventory().contains(ii)) {
@@ -619,7 +641,7 @@ public final class BattleSimulator {
                 double hp0 = ii.hp;
                 double hp = hp0 + ii.shield;
                 if (hitpoints >= hp * ii.count) {
-                    inv.remove(ii);
+                    inventory.remove(ii);
                     hitpoints -= hp * ii.count;
 
                     ii.owner.statistics.shipsLost.value += ii.count;
@@ -640,7 +662,7 @@ public final class BattleSimulator {
                     ii.hp = (int)str.hp;
                     ii.shield = (int)str.shield;
                     if (ii.count <= 0) {
-                        inv.remove(ii);
+                        inventory.remove(ii);
                     }
                     hitpoints = 0;
 
@@ -656,11 +678,10 @@ public final class BattleSimulator {
         }
         if (f instanceof Fleet) {
             Fleet fleet = (Fleet) f;
-            if (inv.size() == 0) {
+            fleet.loseVehicles(battle.enemy(fleet.owner));
+            if (inventory.isEmpty()) {
                 world.removeFleet(fleet);
                 world.scripting.onLost(fleet);
-            } else {
-                fleet.loseVehicles(battle.enemy(fleet.owner));
             }
         }
     }
@@ -885,13 +906,16 @@ public final class BattleSimulator {
         return d;
     }
     /**
-     * Compute the fleet strength.
+     * Compute the fleet strength. The vehicles aboard don't take part in space battles.
      * @param f the fleet
      * @return the strength
      */
     static AttackDefense fleetStrength(Fleet f) {
         AttackDefense d = new AttackDefense();
         for (InventoryItem ii : f.inventory.iterable()) {
+            if (!SHIPS.invoke(ii)) {
+                continue;
+            }
             d.defense += ii.hp * ii.count;
             d.defense += ii.shield * ii.count;
             d.structures += ii.count;
