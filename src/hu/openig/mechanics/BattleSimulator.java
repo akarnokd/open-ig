@@ -592,7 +592,9 @@ public final class BattleSimulator {
      * @param filter the filter for items
      */
     void applyDamage(HasInventory f, double hitpoints, Func1<InventoryItem, Boolean> filter) {
-        List<InventoryItem> inv = f.inventory().list();
+        InventoryItems inventory = f.inventory();
+        // iterate over a copy as the destroyed ships are removed from the inventory
+        List<InventoryItem> inv = inventory.list();
         ArrayList<InventoryItem> is = new ArrayList<>();
         for (InventoryItem ii : inv) {
             if (f.inventory().contains(ii)) {
@@ -619,7 +621,7 @@ public final class BattleSimulator {
                 double hp0 = ii.hp;
                 double hp = hp0 + ii.shield;
                 if (hitpoints >= hp * ii.count) {
-                    inv.remove(ii);
+                    inventory.remove(ii);
                     hitpoints -= hp * ii.count;
 
                     ii.owner.statistics.shipsLost.value += ii.count;
@@ -640,7 +642,7 @@ public final class BattleSimulator {
                     ii.hp = (int)str.hp;
                     ii.shield = (int)str.shield;
                     if (ii.count <= 0) {
-                        inv.remove(ii);
+                        inventory.remove(ii);
                     }
                     hitpoints = 0;
 
@@ -656,11 +658,10 @@ public final class BattleSimulator {
         }
         if (f instanceof Fleet) {
             Fleet fleet = (Fleet) f;
-            if (inv.size() == 0) {
+            fleet.loseVehicles(battle.enemy(fleet.owner));
+            if (inventory.isEmpty()) {
                 world.removeFleet(fleet);
                 world.scripting.onLost(fleet);
-            } else {
-                fleet.loseVehicles(battle.enemy(fleet.owner));
             }
         }
     }
