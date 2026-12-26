@@ -5066,7 +5066,10 @@ public class SpacewarScreen extends ScreenBase implements SpacewarWorld {
     }
     @Override
     public void removeStructure(SpacewarStructure sws) {
-        structures.remove(sws);
+        // a ship that left the battle space can still be destroyed by shots in flight
+        if (!structures.remove(sws)) {
+            return;
+        }
         if (sws.type == StructureType.SHIP || sws.type == StructureType.STATION) {
             movementHandler.removeUnit(sws);
         }
