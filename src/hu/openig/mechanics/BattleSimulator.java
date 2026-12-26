@@ -59,7 +59,7 @@ public final class BattleSimulator {
     /** The battle configuration. */
     private final BattleInfo battle;
     /** The ship filter. */
-    final Func1<InventoryItem, Boolean> ships = new Pred1<InventoryItem>() {
+    static final Func1<InventoryItem, Boolean> SHIPS = new Pred1<InventoryItem>() {
         @Override
         public Boolean invoke(InventoryItem value) {
             return value.type.category == ResearchSubCategory.SPACESHIPS_BATTLESHIPS
@@ -507,13 +507,13 @@ public final class BattleSimulator {
             if (str.planet != null) {
                 if (str.planet.owner != battle.attacker.owner) {
                     demolishDefenses(str.planet);
-                    applyDamage(battle.attacker, attackerTime * defender.attack, ships);
+                    applyDamage(battle.attacker, attackerTime * defender.attack, SHIPS);
 
                     applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS);
                 } else {
                     double planetPercent = str.planetStrength.defense / attacker.defense;
 
-                    applyDamage(battle.attacker, attackerTime * defender.attack * (1 - planetPercent), ships);
+                    applyDamage(battle.attacker, attackerTime * defender.attack * (1 - planetPercent), SHIPS);
                     double planetDamage = attackerTime * defender.attack * planetPercent;
                     applyDamage(str.planet, planetDamage);
                     if (planetDamage > 0) {
@@ -521,7 +521,7 @@ public final class BattleSimulator {
                     }
                 }
             } else {
-                applyDamage(battle.attacker, attackerTime * defender.attack, ships);
+                applyDamage(battle.attacker, attackerTime * defender.attack, SHIPS);
             }
         } else
 
@@ -545,7 +545,7 @@ public final class BattleSimulator {
                     applyDamage(str.planet, planetDamage);
 
                     if (str.fleet != null) {
-                        applyDamage(str.fleet, defenderTime * attacker.attack * (1 - planetPercent), ships);
+                        applyDamage(str.fleet, defenderTime * attacker.attack * (1 - planetPercent), SHIPS);
                     }
                     if (planetDamage > 0) {
                         applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS / 2);
@@ -554,12 +554,12 @@ public final class BattleSimulator {
                     demolishDefenses(str.planet);
                     applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS / 2);
                     if (str.fleet != null) {
-                        applyDamage(str.fleet, defenderTime * attacker.attack, ships);
+                        applyDamage(str.fleet, defenderTime * attacker.attack, SHIPS);
                     }
                 }
             } else {
                 if (str.fleet != null) {
-                    applyDamage(str.fleet, defenderTime * attacker.attack, ships);
+                    applyDamage(str.fleet, defenderTime * attacker.attack, SHIPS);
                 }
             }
         } else {
@@ -886,13 +886,16 @@ public final class BattleSimulator {
         return d;
     }
     /**
-     * Compute the fleet strength.
+     * Compute the fleet strength. The vehicles aboard don't take part in space battles.
      * @param f the fleet
      * @return the strength
      */
     static AttackDefense fleetStrength(Fleet f) {
         AttackDefense d = new AttackDefense();
         for (InventoryItem ii : f.inventory.iterable()) {
+            if (!SHIPS.invoke(ii)) {
+                continue;
+            }
             d.defense += ii.hp * ii.count;
             d.defense += ii.shield * ii.count;
             d.structures += ii.count;
