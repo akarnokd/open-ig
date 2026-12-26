@@ -96,10 +96,11 @@ public final class BattleSimulator {
         world.scripting.onAutobattleStart(battle);
 
         // execute battle
+        boolean stalemate = false;
         if (battle.spaceBattleNeeded()) {
-            runSpaceBattle();
+            stalemate = !runSpaceBattle();
         }
-        if (attackerCanAttackGround()) {
+        if (!stalemate && attackerCanAttackGround()) {
             if (groundBattleNeeded(battle.targetPlanet)) {
                 runGroundBattle();
             } else {
@@ -447,8 +448,9 @@ public final class BattleSimulator {
     }
     /**
      * Run the space battle.
+     * @return false if neither side was able to harm the other and the attack is broken off without losses
      */
-    void runSpaceBattle() {
+    boolean runSpaceBattle() {
 
         // update statistics
         battle.incrementSpaceBattles();
@@ -486,11 +488,23 @@ public final class BattleSimulator {
         double defenderHitProb = world.battle.getAntiECMProbabilityAvg(world.difficulty, defenderAvgAntiEcm, attackerAvgEcm);
         double attackerHitProb = world.battle.getAntiECMProbabilityAvg(world.difficulty, attackerAvgAntiEcm, defenderAvgEcm);
 
-        attacker.defense = Math.max(1, attacker.defense - defender.onetimeAttack * defenderHitProb);
-        defender.defense = Math.max(1, defender.defense - attacker.onetimeAttack * attackerHitProb);
+        double attackerDefense = attacker.defense - defender.onetimeAttack * defenderHitProb;
+        double defenderDefense = defender.defense - attacker.onetimeAttack * attackerHitProb;
+        attacker.defense = Math.max(1, attackerDefense);
+        defender.defense = Math.max(1, defenderDefense);
 
         double attackerTime = defender.defense / attacker.attack;
         double defenderTime = attacker.defense / defender.attack;
+
+        if (attacker.attack <= 0 && defender.attack <= 0) {
+            if (attackerDefense > 0 && defenderDefense > 0) {
+                debug("Stalemate, nobody can win.%n");
+                return false;
+            }
+            // decided by the rockets and bombs alone
+            attackerTime = defenderDefense <= 0 ? 0 : Double.POSITIVE_INFINITY;
+            defenderTime = attackerDefense <= 0 ? 0 : Double.POSITIVE_INFINITY;
+        }
 
         debug("Attacker time (ms): %s%n", attackerTime);
         debug("Defender time (ms): %s%n", defenderTime);
@@ -563,7 +577,7 @@ public final class BattleSimulator {
                 }
             }
         } else {
-            // draw
+            // draw, both sides are destroyed
             battle.attacker.inventory.clear();
             world.removeFleet(battle.attacker);
             world.scripting.onLost(battle.attacker);
@@ -571,19 +585,25 @@ public final class BattleSimulator {
             if (str.fleet != null) {
                 world.removeFleet(str.fleet);
                 world.scripting.onLost(str.fleet);
+                str.fleet.inventory.clear();
             }
             if (str.planet != null) {
                 demolishDefenses(str.planet);
                 applyPlanetDefended(str.planet, PLANET_DEFENSE_LOSS);
             }
         }
-        battle.incrementSpaceWin();
+        if (battle.spacewarWinner != null) {
+            battle.incrementSpaceWin();
+        } else {
+            battle.incrementSpaceDraw();
+        }
 
         for (Fleet f : fleets) {
             if (f.inventory.isEmpty()) {
                 f.owner.statistics.fleetsLost.value++;
             }
         }
+        return true;
     }
     /**
      * Apply damage to the fleet.

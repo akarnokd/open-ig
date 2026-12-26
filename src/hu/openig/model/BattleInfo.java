@@ -266,6 +266,19 @@ public class BattleInfo {
             }
         }
     }
+    /** Increment the space loss statistics of both sides after they destroyed each other. */
+    public void incrementSpaceDraw() {
+        attacker.owner.statistics.spaceLoses.value++;
+        for (Player p0 : attackerAllies) {
+            p0.statistics.spaceLoses.value++;
+        }
+        if (targetFleet != null) {
+            targetFleet.owner.statistics.spaceLoses.value++;
+        }
+        if (targetPlanet != null) {
+            targetPlanet.owner.statistics.spaceLoses.value++;
+        }
+    }
     /** Increment the ground war winner statistics. */
     public void incrementGroundWin() {
         groundwarWinner.statistics.groundWins.value++;
